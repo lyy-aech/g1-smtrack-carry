@@ -40,6 +40,7 @@ STOCK_LOAD_CFG = {
 def parse_args() -> argparse.Namespace:
   p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
   p.add_argument("--task", required=True, help="G1-SMTrack-* or an mjlab tracking task id")
+  p.add_argument("--carry-config", default=None, help="JSON configuration for G1-SMTrack-Carry")
   p.add_argument("--learner", choices=("ppo", "supermimic"), default="ppo")
   p.add_argument("--checkpoint", required=True, type=Path)
   p.add_argument("--motion-file", default=None, help="stock mjlab tasks only")
@@ -114,7 +115,7 @@ def build(args: argparse.Namespace, device: str) -> tuple[Any, Any, Any, str]:
     from mjlab_g1.scripts.train_track import make_runner
     from mjlab_g1.tasks.smtrack import make_env_cfg
 
-    env_cfg = make_env_cfg(args.task, play=True)
+    env_cfg = make_env_cfg(args.task, play=True, carry_config=args.carry_config)
     env_cfg.scene.num_envs = 1
     add_chase_camera(env_cfg, args.width, args.height, tuple(args.cam_pos or default_cam_pos(args)))
     env = SMTrackEnv(env_cfg, device=device)

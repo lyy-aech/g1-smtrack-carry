@@ -45,11 +45,11 @@ class SMMotionCommand(MotionCommand):
       self.grasp_frame = int(data["grasp_frame"]) if "grasp_frame" in data.files else -1
       # The reference (spawn height, floor clamp) was built for one box size.
       if "box_half_extents" in data.files and not np.allclose(
-        data["box_half_extents"], BOX_HALF_EXTENTS, atol=1e-6
+        data["box_half_extents"], cfg.box_half_extents, atol=1e-6
       ):
         raise ValueError(
           f"{cfg.motion_file} was made for box half extents {data['box_half_extents']}, "
-          f"the box entity has {BOX_HALF_EXTENTS}"
+          f"the box entity has {cfg.box_half_extents}"
         )
 
   @property
@@ -148,6 +148,7 @@ class SMMotionCommand(MotionCommand):
 @dataclass(kw_only=True)
 class SMMotionCommandCfg(MotionCommandCfg):
   box_entity_name: str | None = None
+  box_half_extents: tuple[float, float, float] = BOX_HALF_EXTENTS
   adaptive_uniform_mix: float = 0.0  # weight of the uniform part of the start sampler
 
   def build(self, env: ManagerBasedRlEnv) -> SMMotionCommand:

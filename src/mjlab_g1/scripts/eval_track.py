@@ -52,8 +52,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
   p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
   p.add_argument("--task", choices=list_tasks(), required=True)
+  p.add_argument("--carry-config", default=None, help="JSON configuration for G1-SMTrack-Carry")
   p.add_argument("--learner", choices=("ppo", "supermimic"), required=True)
   p.add_argument("--checkpoint", required=True, type=Path)
+  p.add_argument("--carry-trace", type=Path, default=None,
+                 help="new CSV path for per-step Carry contact and tracking diagnostics")
   p.add_argument("--episodes", type=int, default=64)
   p.add_argument("--device", default=None)
   p.add_argument("--output", type=Path, default=None, help="JSON path (default: stdout only)")
@@ -64,7 +67,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   p.add_argument("--sm-clean-obs", action="store_true",
                  help="with --randomize, give SuperMimic clean observations (the pre-2026-10-23 "
                       "behaviour; PPO always gets the env's obs corruption)")
-  return p.parse_args(argv)
+  args = p.parse_args(argv)
+  if args.carry_trace is not None:
+    if args.task != "G1-SMTrack-Carry" or args.learner != "supermimic":
+      p.error("--carry-trace requires G1-SMTrack-Carry with --learner supermimic")
+    if args.carry_trace.exists() or (args.output and args.carry_trace.resolve() == args.output.resolve()):
+      p.error("--carry-trace must be a new path distinct from --output")
+  return args
 
 
 def obs_noise(args: argparse.Namespace) -> bool:
@@ -166,10 +175,10 @@ def tracking_errors(env: Any, k: torch.Tensor) -> dict[str, torch.Tensor]:
 def evaluate(args: argparse.Namespace) -> dict[str, Any]:
   from mjlab.rl import RslRlVecEnvWrapper
   from mjlab_g1.envs.smtrack_env import SMTrackEnv
-  from mjlab_g1.tasks.smtrack import make_env_cfg
+  from mjlab_g1.tasks.smtrack import CARRY_TASK, make_env_cfg
 
   device = args.device or ("cuda:0" if torch.cuda.is_available() else "cpu")
-  cfg = make_env_cfg(args.task, play=not args.randomize)
+  cfg = make_env_cfg(args.task, play=not args.randomize, carry_config=args.carry_config)
   if args.randomize:
     cfg.commands["motion"].sampling_mode = "start"
   cfg.scene.num_envs = args.episodes
@@ -177,9 +186,16 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
   # Finished envs are frozen (stepped, ignored), never reset: a partial reset() would
   # advance every other env's reference frame (see smtrack_env.py).
   cfg.auto_reset = False
+  trace_path = getattr(args, "carry_trace", None)
+  if trace_path is not None:
+    from mjlab_g1.scripts.carry_monitor import CarryMonitor, CarryTrace, add_carry_monitor_sensors
+
+    add_carry_monitor_sensors(cfg)
   env = SMTrackEnv(cfg, device=device)
   vec_env = RslRlVecEnvWrapper(env)
   policy = make_policy(args, vec_env, device)
+  monitor = CarryMonitor(env, args.carry_config) if trace_path is not None else None
+  trace = CarryTrace(monitor) if trace_path is not None else None
 
   n, cmd = env.num_envs, env.motion_command
   num_steps = cmd.num_frames - 1  # rewarded frames 1..F-1 from a frame-0 start
@@ -193,14 +209,23 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
   box_tilt_end = torch.full((n,), math.nan, device=device)
   box_z0 = env.get_state()[:, 73].clone() if env.has_box else None
   dt = env.step_dt
+  carry = None
+  if args.task == CARRY_TASK:
+    from mjlab_g1.scripts.carry_metrics import CarryMetrics
+
+    carry = CarryMetrics(env)
 
   obs = vec_env.get_observations()
   for t in range(num_steps + 1):
     k = env.get_ref_index()
-    obs, rew, _, extras = vec_env.step(policy(obs).to(device))
+    action = policy(obs).to(device)
+    obs, rew, _, extras = vec_env.step(action)
     term = env.reset_terminated.clone()
     trunc = extras["time_outs"].to(torch.bool)
     m = active
+    if monitor is not None and trace is not None:
+      phase, values = monitor.observe(env.pre_reset_state, k, action, active)
+      trace.append(t + 1, k, phase, values, active, term, trunc)
     st.add(st.ret, rew, m)
     st.add(st.ret_track, env.get_reward_terms()[:, track_ids].sum(-1), m)
     st.add(st.steps, torch.ones_like(rew), m)
@@ -221,10 +246,12 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
       st.t_low = torch.where(m & st.t_low.isnan() & (rise >= RISE_LOW), tt, st.t_low)
       st.t_high = torch.where(m & st.t_high.isnan() & (rise >= RISE_HIGH), tt, st.t_high)
 
+    if carry is not None:
+      carry.update(env.pre_reset_state, active)
     done = active & (term | trunc)
     success |= done & trunc & ~term
     fell |= done & term
-    if env.has_box and done.any():
+    if env.has_box and carry is None and done.any():
       s = env.get_state()
       ok = s[:, 73] >= cmd.box_ref_pos[k, 2] - BOX_SUCCESS_TOL
       box_ok |= done & trunc & ~term & ok
@@ -253,19 +280,33 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
   }
   if env.has_box:
     per_ep |= {
-      "box_success": box_ok.float(),
       "box_pos_err_m": st.box_err_sum / steps,
       "peak_box_vz": st.box_vz_max,
       "box_tilt_end_deg": box_tilt_end,
       "box_rise_5_to_55cm_s": st.t_high - st.t_low,
     }
-  summary = {key: _nanmean(v) for key, v in per_ep.items()}
+  if env.has_box and carry is None:
+    per_ep["box_success"] = box_ok.float()
+  if carry is not None:
+    per_ep["clip_complete"] = per_ep.pop("success")
+    per_ep.update(carry.results(success & (st.steps >= num_steps)))
+  summary = {
+    key: _nanmean(v) for key, v in per_ep.items() if key != "carry_first_failed_stage"
+  }
   summary["fall_rate"] = summary.pop("fall")
-  summary["success_rate"] = summary.pop("success")
+  if carry is None:
+    summary["success_rate"] = summary.pop("success")
+  else:
+    summary["clip_completion_rate"] = summary.pop("clip_complete")
+    summary["success_rate"] = summary["carry_success"]
   summary["ref_peak_joint_speed"] = float(cmd.motion.joint_vel.abs().max())
+  if trace is not None:
+    trace.write(trace_path)
   vec_env.close()
   return {
     "task": args.task,
+    **({"carry_stage_codes": {0: "complete", **{i + 1: name for i, name in enumerate(carry.stage_names)}}}
+       if carry is not None else {}),
     "learner": args.learner,
     "checkpoint": str(args.checkpoint),
     "condition": "randomized" if args.randomize else "nominal",
@@ -274,6 +315,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     "clip_steps": num_steps,
     "max_step_reward": r_max,
     "metrics": summary,
+    **({"carry_monitor": monitor.flush(), "carry_trace": str(trace_path)} if monitor is not None else {}),
     "per_episode": {key: v.tolist() for key, v in per_ep.items()},
   }
 

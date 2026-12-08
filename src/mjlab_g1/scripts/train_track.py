@@ -34,6 +34,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
   p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
   p.add_argument("task", choices=list_tasks())
+  p.add_argument("--carry-config", default=None, help="JSON configuration for G1-SMTrack-Carry")
+  p.add_argument("--carry-monitor", action="store_true", help="log Carry contact and tracking diagnostics")
   p.add_argument("--learner", choices=LEARNERS, required=True)
   p.add_argument("--num-envs", type=int, default=None)
   p.add_argument("--max-iterations", type=int, default=None)
@@ -43,6 +45,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   p.add_argument("--log-root", default="logs/smtrack")
   p.add_argument("--smoke", action="store_true", help="8 envs, widths/16, 3 iterations")
   p.add_argument("--save-interval", type=int, default=None, help="checkpoint every N iterations")
+  p.add_argument(
+    "--init-checkpoint", type=Path, default=None,
+    help="initialize the SuperMimic actor and world model in a fresh training run",
+  )
   p.add_argument(
     "--start-uniform-mix",
     type=float,
@@ -55,7 +61,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     default=True,
     help="torch.compile the networks (default on; --no-compile for eager)",
   )
-  return p.parse_args(argv)
+  args = p.parse_args(argv)
+  if args.init_checkpoint is not None:
+    if args.learner != "supermimic":
+      p.error("--init-checkpoint requires --learner supermimic")
+    if not args.init_checkpoint.is_file():
+      p.error(f"checkpoint does not exist: {args.init_checkpoint}")
+    args.init_checkpoint = args.init_checkpoint.resolve()
+  if args.carry_monitor and (args.task != "G1-SMTrack-Carry" or args.learner != "supermimic"):
+    p.error("--carry-monitor requires G1-SMTrack-Carry with --learner supermimic")
+  return args
 
 
 def _shrink(dims: tuple[int, ...] | list[int]) -> tuple[int, ...]:
@@ -131,7 +146,11 @@ def main(argv: list[str] | None = None) -> Path:
     print("[train_track] --compile ignored on CPU", flush=True)
     args.compile = False
 
-  env_cfg = make_env_cfg(args.task)
+  env_cfg = make_env_cfg(args.task, carry_config=args.carry_config)
+  if args.carry_monitor:
+    from mjlab_g1.scripts.carry_monitor import CarryMonitor, add_carry_monitor_sensors
+
+    add_carry_monitor_sensors(env_cfg)
   if args.smoke:
     num_envs = SMOKE_NUM_ENVS
   else:
@@ -159,6 +178,21 @@ def main(argv: list[str] | None = None) -> Path:
 
     agent_dict["torch_compile_mode"] = TORCH_COMPILE_MODE
   runner = make_runner(args.learner, vec_env, agent_dict, str(log_dir), device)
+  if args.init_checkpoint is not None:
+    try:
+      runner.load(
+        str(args.init_checkpoint), load_cfg={"actor": True, "world_model": True},
+        strict=True, map_location="cpu",
+      )
+    except (KeyError, RuntimeError):
+      vec_env.close()
+      raise
+    (log_dir / "initial_checkpoint.json").write_text(json.dumps({
+      "path": str(args.init_checkpoint), "components": ["actor", "world_model"],
+    }, indent=2) + "\n")
+    print(f"[train_track] initialized actor and world model from {args.init_checkpoint}", flush=True)
+  if args.carry_monitor:
+    runner.transition_monitor = CarryMonitor(env, args.carry_config)
   # Start frames come from the adaptive sampler; random episode clocks would only shorten
   # the first episodes (the clip-end truncation is keyed on the reference frame).
   runner.learn(num_learning_iterations=agent_cfg.max_iterations, init_at_random_ep_len=False)

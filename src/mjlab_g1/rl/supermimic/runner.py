@@ -53,6 +53,7 @@ class SuperMimicRunner:
     self.total_env_steps = 0  # transitions (vectorized steps x N)
     self.git_status_repos: list[str] = []
     self.writer = None
+    self.transition_monitor = None
     self._metrics_path: str | None = None
     self._warned_no_timeouts = False
     self._collecting = False  # sim history / a_prev / episode counters are live
@@ -245,6 +246,8 @@ class SuperMimicRunner:
       term = dones & ~time_outs.to(self.device).reshape(-1).bool()
     trunc = dones & ~term
     r_terms = u.get_reward_terms().to(self.device, torch.float32)
+    if self.transition_monitor is not None:
+      self.transition_monitor.observe(s_next, self._k, a_det)
     _add_env_log(stats, extras)
 
     tr = {
@@ -352,6 +355,8 @@ class SuperMimicRunner:
       for i, v in enumerate(r_terms):
         out[f"sim/r_{names[i] if i < len(names) else i}"] = v / trans
     out.update(vals)
+    if self.transition_monitor is not None:
+      out.update(self.transition_monitor.flush())
     if self.device.type == "cuda":
       out["perf/mem_gb"] = torch.cuda.max_memory_allocated(self.device) / 2**30
     out["iter_per_s"] = its_this_run / max(wall, 1e-9)  # `it` is absolute on resume

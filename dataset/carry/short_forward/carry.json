@@ -1,0 +1,150 @@
+{
+  "status": "training_candidate",
+  "source": "dual_arm1_box.npz+locomotion1.npz",
+  "fps": 50,
+  "reference_frames": 896,
+  "phases": {
+    "Approach": [
+      0,
+      117
+    ],
+    "Grasp": [
+      117,
+      197
+    ],
+    "Lift": [
+      197,
+      301
+    ],
+    "Carry": [
+      301,
+      511
+    ],
+    "Place": [
+      511,
+      651
+    ],
+    "Release": [
+      651,
+      896
+    ]
+  },
+  "motion_file": "motion.npz",
+  "placement_goal": {
+    "position_w": [
+      1.0137688313714837,
+      0.03297028068203557,
+      0.18000000715255737
+    ],
+    "orientation_wxyz": [
+      0.9977440237998962,
+      0.0,
+      0.0,
+      0.06713352352380753
+    ]
+  },
+  "box": {
+    "half_extents_m": [
+      0.15,
+      0.16,
+      0.18
+    ],
+    "geom_pos_local_m": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "geom_quaternion_local_wxyz": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "nominal_mass_kg": 1.5,
+    "friction": 1.0,
+    "condim": 3,
+    "priority": 1
+  },
+  "start_frames": {
+    "grounded": [
+      0
+    ],
+    "held": [
+      301,
+      302,
+      303,
+      304,
+      305,
+      306,
+      307,
+      308,
+      309,
+      310,
+      311,
+      312,
+      313,
+      314,
+      497,
+      498,
+      499,
+      500,
+      501,
+      502,
+      503,
+      504,
+      505,
+      506,
+      507,
+      508,
+      509,
+      510
+    ],
+    "released": [
+      856,
+      857,
+      858,
+      859,
+      860,
+      861,
+      862,
+      863,
+      864,
+      865,
+      866,
+      867,
+      868,
+      869,
+      870,
+      871,
+      872,
+      873,
+      874,
+      875,
+      876,
+      877,
+      878,
+      879,
+      880,
+      881,
+      882,
+      883,
+      884,
+      885,
+      886,
+      887,
+      888,
+      889,
+      890,
+      891,
+      892,
+      893,
+      894
+    ]
+  },
+  "start_weights": {
+    "grounded": 0.25,
+    "held": 0.65,
+    "released": 0.1
+  },
+  "reset_notes": "Held samples use equal counts from carry entry and the settled stance immediately before Place."
+}

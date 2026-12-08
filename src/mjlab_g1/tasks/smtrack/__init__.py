@@ -13,7 +13,10 @@ if TYPE_CHECKING:
   from mjlab.rl import RslRlOnPolicyRunnerCfg
   from mjlab_g1.envs.smtrack_env import SMTrackEnvCfg
 
+CARRY_TASK = "G1-SMTrack-Carry"
+
 TASKS: dict[str, str] = {
+  CARRY_TASK: "carry",
   "G1-SMTrack-Walk": "walk",
   "G1-SMTrack-Squat": "squat",
   "G1-SMTrack-Lift": "lift",
@@ -30,7 +33,15 @@ def task_kind(task_id: str) -> str:
   return TASKS[task_id]
 
 
-def make_env_cfg(task_id: str, play: bool = False, motion_file: str | None = None) -> SMTrackEnvCfg:
+def make_env_cfg(
+  task_id: str, play: bool = False, motion_file: str | None = None, *, carry_config: str | None = None
+) -> SMTrackEnvCfg:
+  if task_id == CARRY_TASK:
+    from .carry_cfg import make_carry_env_cfg
+
+    if not carry_config:
+      raise ValueError("G1-SMTrack-Carry requires --carry-config")
+    return make_carry_env_cfg(carry_config, play=play)
   from mjlab_g1.tasks.smtrack.env_cfgs import make_env_cfg as _make
 
   return _make(task_kind(task_id), play=play, motion_file=motion_file)  # type: ignore[arg-type]

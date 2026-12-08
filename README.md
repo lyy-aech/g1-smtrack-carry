@@ -1,3 +1,24 @@
+# G1-SMTrack-Carry · 双臂搬箱
+
+本分支在 humanoid-amp-ppo 的 G1 动作跟踪任务上加入接近、抓取、抬起、搬运、放置和释放六个阶段。随仓库提供两套 50 Hz 参考动作和对应的箱体与采样配置。
+
+```bash
+git clone --branch share/g1-smtrack-carry https://github.com/lyy-aech/g1-smtrack-carry.git
+cd g1-smtrack-carry
+uv sync --frozen
+bash scripts/start_carry_v4_scratch.sh --check
+```
+
+在配有 CUDA 的机器上，从头训练四步搬箱策略可运行：
+
+```bash
+PYTHONPATH=src MUJOCO_GL=disable .venv/bin/python src/mjlab_g1/scripts/train_track.py G1-SMTrack-Carry \
+  --learner supermimic --carry-config dataset/carry/v4_lipm_4step/carry.json --carry-monitor \
+  --device cuda:0 --seed 0 --num-envs 4096 --max-iterations 8000 --save-interval 1000
+```
+
+短距离搬箱的热启动入口为 `scripts/start_short_carry.sh`。设置 `INIT_CHECKPOINT` 为兼容的 SuperMimic Lift 权重后可执行 `--check`。两份 Shell 脚本的正式训练模式使用实验室调度工具 `trainreg`。上面的 Python 命令可在独立工作站直接运行。
+
 <h1 align="center">HUMANOID MIMIC</h1>
 
 
@@ -48,8 +69,8 @@ This repo is developed with [uv](https://docs.astral.sh/uv/).
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
-git clone https://github.com/shuayyy/humanoid-mimic.git
-cd humanoid-mimic
+git clone --branch share/g1-smtrack-carry https://github.com/lyy-aech/g1-smtrack-carry.git
+cd g1-smtrack-carry
 
 uv sync
 ```
